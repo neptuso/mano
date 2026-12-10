@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from gestures import GestureLatch, classify_gesture
+from shapes import RectangleDrawer
 
 ROOT = Path(__file__).resolve().parent
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
@@ -195,6 +196,7 @@ def run(argv=None):
             cv2.namedWindow("Hand Tracking", cv2.WINDOW_NORMAL)
             cv2.resizeWindow("Hand Tracking", 1280, 720)
             tracks = HandTracks()
+            drawer = RectangleDrawer()
             last_timestamp, fps = -1, 0.0
             previous = time.perf_counter()
             print("Press Q or Escape to quit.")
@@ -217,10 +219,17 @@ def run(argv=None):
                           for hand in result.hand_landmarks]
                 states = tracks.update(points, captured)
                 frame = cv2.flip(original, 1)
+                # Primero se estabilizan los gestos de cada mano; el borrador los necesita.
+                gestures = []
                 for i, state in enumerate(states):
                     world = [(p.x, p.y, p.z) for p in result.hand_world_landmarks[i]]
                     image_points = points[i][:, :2] * [width, height]
-                    gesture = state.gesture.update(classify_gesture(world, image_points), captured)
+                    gestures.append(state.gesture.update(
+                        classify_gesture(world, image_points), captured))
+                drawer.update([state.points for state in states], width, height, gestures)
+                drawer.draw(frame)
+                for i, state in enumerate(states):
+                    gesture = gestures[i]
                     label = result.handedness[i][0].category_name
                     draw_hand(frame, state.points, label, gesture)
 
@@ -230,10 +239,13 @@ def run(argv=None):
                 previous = now
                 chip(frame, "HAND TRACKING", 20, 20)
                 chip(frame, f"{fps:04.1f} FPS", width - 146, 20, scale=0.48)
-                chip(frame, f"{len(states):02d} HANDS  /  Q TO EXIT", 20, height - 52, scale=0.44)
+                chip(frame, f"{len(states):02d} HANDS  /  {len(drawer.rectangles):02d} RECTS  /  C CLEAR  /  Q EXIT", 20, height - 52, scale=0.44)
                 cv2.imshow("Hand Tracking", frame)
-                if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
+                pressed = cv2.waitKey(1) & 0xFF
+                if pressed in (ord("q"), ord("Q"), 27):
                     break
+                if pressed in (ord("c"), ord("C")):
+                    drawer.clear()
                 if cv2.getWindowProperty("Hand Tracking", cv2.WND_PROP_VISIBLE) < 1:
                     break
         return 0
